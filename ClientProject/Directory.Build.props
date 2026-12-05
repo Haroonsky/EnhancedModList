@@ -10,8 +10,5 @@
 
     <!-- Each project only skips its own obj folder by default, so keep the other platforms' generated files out of the build too -->
     <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**</DefaultItemExcludes>
-
-    <!-- CS0436: HarmonyX's MonoMod.Utils also defines IgnoresAccessChecksToAttribute. Ours (SharedSource/AccessChecks.cs) is the one used, which is what we want. -->
-    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
 </Project>
