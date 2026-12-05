@@ -1,0 +1,38 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);CLIENT</DefineConstants>
+    <BuildTarget>Client</BuildTarget>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <Import Project="..\BuildData.props" />
+
+  <!-- SharedSource is compiled straight into the client (this mod has no server project).
+       A plain Compile include instead of the template's shared-project import (SharedProject.projitems),
+       because VS Code's C# Dev Kit doesn't support shared projects: files that only belong to one open
+       as "Miscellaneous Files", without IntelliSense for the rest of your code. -->
+  <ItemGroup>
+    <Compile Include="..\SharedProject\SharedSource\**\*.cs" LinkBase="SharedSource" />
+  </ItemGroup>
+  <Import Project="..\SharedProject\SharedItems.props" />
+
+  <PropertyGroup>
+    <RootNamespace>$(ModName)</RootNamespace>
+    <AssemblyName>$(ModName)$(BuildTarget)</AssemblyName>
+  </PropertyGroup>
+
+  <Target Name="CopyFiles" AfterTargets="Build">
+    <ItemGroup>
+      <FilesToCopy Include="$(TargetDir)$(TargetName).dll" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).deps.json" />
+      <FilesToCopy Include="$(TargetDir)$(TargetName).pdb" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(FilesToCopy)" DestinationFolder="$(ModDeployDir)\$(ModName)\$(PlatformName)\$(BuildTarget)" />
+  </Target>
+
+  <Import Project="..\CopyOtherFiles.props" />
+</Project>

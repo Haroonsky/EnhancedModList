@@ -1,0 +1,33 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Launch Barotrauma (debug plugin)",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build: client (Debug)",
+            "program": "${config:barotrauma.gameDir}/Barotrauma.exe",
+            "cwd": "${config:barotrauma.gameDir}",
+            "console": "internalConsole",
+            "stopAtEntry": false,
+            "justMyCode": true,
+            "requireExactSource": false,
+            "symbolOptions": {
+                "searchPaths": ["${config:barotrauma.gameDir}/LocalMods/EnhancedModList/Windows/Client"],
+                "searchMicrosoftSymbolServer": false
+            }
+        },
+        {
+            "name": "Attach to running Barotrauma",
+            "type": "coreclr",
+            "request": "attach",
+            "processName": "Barotrauma.exe",
+            "justMyCode": true,
+            "requireExactSource": false,
+            "symbolOptions": {
+                "searchPaths": ["${config:barotrauma.gameDir}/LocalMods/EnhancedModList/Windows/Client"],
+                "searchMicrosoftSymbolServer": false
+            }
+        }
+    ]
+}

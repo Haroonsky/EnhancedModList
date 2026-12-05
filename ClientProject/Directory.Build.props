@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    The Windows, Linux and Mac client projects live in the same folder. By default they'd also share one obj folder,
+    so each NuGet restore overwrites the others' restore results (project.assets.json, package paths). That breaks
+    the build of whichever project didn't restore last, and VS Code's IntelliSense after a Release build.
+    Giving each project its own obj folder fixes both. This file is picked up automatically by every project in this folder.
+  -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+
+    <!-- Each project only skips its own obj folder by default, so keep the other platforms' generated files out of the build too -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\**;bin\**</DefaultItemExcludes>
+
+    <!-- CS0436: HarmonyX's MonoMod.Utils also defines IgnoresAccessChecksToAttribute. Ours (SharedSource/AccessChecks.cs) is the one used, which is what we want. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+</Project>

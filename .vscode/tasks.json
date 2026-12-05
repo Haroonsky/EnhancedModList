@@ -1,0 +1,39 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build: client (Debug)",
+            "detail": "Builds the Windows client plugin and deploys it to <gameDir>/LocalMods/EnhancedModList",
+            "type": "process",
+            "command": "dotnet",
+            "args": [
+                "build",
+                "${workspaceFolder}/ClientProject/WindowsClient.csproj",
+                "-c", "Debug",
+                "-p:ModDeployDir=${config:barotrauma.gameDir}/LocalMods",
+                "-p:GenerateFullPaths=true",
+                "-consoleloggerparameters:NoSummary"
+            ],
+            "problemMatcher": "$msCompile",
+            "group": { "kind": "build", "isDefault": true },
+            "presentation": { "reveal": "silent", "revealProblems": "onProblem", "clear": true }
+        },
+        {
+            "label": "build: release (all platforms)",
+            "detail": "Same as the template's 'Build Release': client + server for Windows, Linux and macOS, for publishing",
+            "type": "process",
+            "command": "dotnet",
+            "args": [
+                "run",
+                "--project", "${workspaceFolder}/PluginToolbox/PluginToolbox.csproj",
+                "--",
+                "--build"
+            ],
+            "options": {
+                "env": { "ModDeployDir": "${config:barotrauma.gameDir}/LocalMods" }
+            },
+            "problemMatcher": "$msCompile",
+            "group": "build"
+        }
+    ]
+}
