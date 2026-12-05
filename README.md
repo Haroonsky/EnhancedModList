@@ -2,7 +2,7 @@
 
 A client-side Barotrauma plugin that overhauls the game's mod list to make mod conflicts easy to spot before you press Apply. It's inspired by Mod Organizer 2.
 
-**[Get it on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=WORKSHOP_ID)**
+**[Get it on the Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3850942783)**
 
 ## Features
 

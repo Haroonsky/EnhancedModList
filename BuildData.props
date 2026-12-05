@@ -4,7 +4,7 @@
     IMPORTANT: Don't make use of special (ie: spaces / : ; , \ < > ?) (periods "." are good) and non-english characters in the ModName.
      -->    
     <ModName>EnhancedModList</ModName>
-    <RepositoryURL></RepositoryURL>
+    <RepositoryURL>https://github.com/Haroonsky/EnhancedModList</RepositoryURL>
 
     <!-- 
     Enables the use of Publicized assemblies in place of the standard Barotrauma assemblies, allowing access to members that were 
