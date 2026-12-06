@@ -102,7 +102,7 @@ internal sealed class SeparatorRows
     {
         foreach (var list in new[] { enabledList, disabledList })
         {
-            foreach (var row in list.Content.Children.Where(IsSeparatorRow).ToList()) { list.Content.RemoveChild(row); }
+            foreach (var row in list.Content.Children.Where(IsSeparatorRow).ToList()) { list.RemoveChild(row); }
             list.RecalculateChildren();
         }
         controller.Parent?.RemoveChild(controller);
@@ -120,7 +120,7 @@ internal sealed class SeparatorRows
     {
         if (layout is null) { return; }
 
-        foreach (var row in enabledList.Content.Children.Where(IsSeparatorRow).ToList()) { enabledList.Content.RemoveChild(row); }
+        foreach (var row in enabledList.Content.Children.Where(IsSeparatorRow).ToList()) { enabledList.RemoveChild(row); }
 
         var modKeys = enabledList.Content.Children.Select(GetModKey).OfType<string>().ToList();
         var arranged = layout.Arrange(modKeys);
@@ -248,7 +248,7 @@ internal sealed class SeparatorRows
         layout.Separators.Remove(separator);
         if (FindRow(separator) is { } row)
         {
-            enabledList.Content.RemoveChild(row);
+            enabledList.RemoveChild(row);
             enabledList.RecalculateChildren();
         }
     }

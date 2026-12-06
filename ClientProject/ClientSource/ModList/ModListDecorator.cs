@@ -314,11 +314,13 @@ internal sealed class ModListDecorator
         if (report.UnexpectedlyLoaded is not null) { return ("?", GUIStyle.Orange); }
 
         bool broken = report.Blocks.Count > 0 || report.RemovedBy.Count > 0;
+        bool missingScriptRuntime = report.Scan.Scripts is { HasScriptFiles: true } && !report.ScriptRuntimeEnabled && !report.IsScriptRuntime;
         bool wins = report.WinsOver.Keys.Any(mod => !mod.IsCorePackage);
         bool loses = report.LosesTo.Count > 0;
         bool clears = report.Removes.Count > 0;
 
         if (broken) { return ("!", GUIStyle.Red); }
+        if (missingScriptRuntime) { return ("lua", GUIStyle.Orange); }
         if (wins && loses) { return ("+/-", GUIStyle.Orange); }
         if (clears) { return ("!", GUIStyle.Orange); }
         if (wins) { return ("+", GUIStyle.Green); }

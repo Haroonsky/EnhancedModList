@@ -49,7 +49,7 @@ public static class ReportFormatter
 
         if (report.UnexpectedlyLoaded is { } mismatch)
         {
-            lines.Add(new(Tone.Warning, $"Enhanced Mod Loader expected the game to refuse this mod ({mismatch}), but the game loaded it fine. Please report this issue with this mod's name."));
+            lines.Add(new(Tone.Warning, $"Enhanced Mod List expected the game to refuse this mod ({mismatch}), but the game loaded it fine. Please report this issue with this mod's name."));
         }
 
         Section(lines, report.Blocks, Tone.Bad, (mod, definitions) => $"Blocks {mod.Name}: both define {Describe(definitions)} without <Override>, so the game refuses to enable {mod.Name}");

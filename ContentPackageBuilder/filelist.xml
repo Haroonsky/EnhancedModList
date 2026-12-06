@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<ContentPackage name="Enhanced Mod List" steamworkshopid="3850942783" modversion="1.0.0" corepackage="false" gameversion="1.15.34.1">
+<ContentPackage name="Enhanced Mod List" steamworkshopid="3850942783" modversion="1.0.3" corepackage="false" gameversion="1.15.34.1">
   <PluginInfo file="%ModDir%/PluginInfo.xml" />
 </ContentPackage>
