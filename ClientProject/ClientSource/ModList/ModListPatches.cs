@@ -21,11 +21,17 @@ internal static class ModListPatches
     {
         if (!PluginGuard.IsActive)
         {
+            UntestedVersionNotice.TryShow(__instance);
             return;
         }
 
+        Decorate(__instance);
+    }
+
+    public static void Decorate(MutableWorkshopMenu menu)
+    {
         // Separators first so they're in place before the mod list gets decorated
-        PluginGuard.Run("adding the separators", () => SeparatorRows.OnListsPopulated(__instance));
-        PluginGuard.Run("decorating the mod list", () => ModListDecorator.OnListsPopulated(__instance));
+        PluginGuard.Run("adding the separators", () => SeparatorRows.OnListsPopulated(menu));
+        PluginGuard.Run("decorating the mod list", () => ModListDecorator.OnListsPopulated(menu));
     }
 }

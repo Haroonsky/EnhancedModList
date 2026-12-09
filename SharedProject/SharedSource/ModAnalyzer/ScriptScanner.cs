@@ -64,15 +64,17 @@ public static class ScriptScanner
                     .Where(element => Is(element, "FileGroup"))
                     .SelectMany(group => group.Elements())
                 )
-            .Where(element => FlagMatches(XmlUtils.GetAttribute(element, "Platform"), targetPlatform.ToString()) && FlagMatches(XmlUtils.GetAttribute(element, "Target"), "Client"))
+            .Where(element => FlagMatches(XmlUtils.GetAttribute(element, "Platform"), targetPlatform.ToString()) && (FlagMatches(XmlUtils.GetAttribute(element, "Target"), "Client") || FlagMatches(XmlUtils.GetAttribute(element, "Target"), "Server")))
             .ToList();
+
+        HashSet<string> countedFiles = new(StringComparer.OrdinalIgnoreCase);
 
         var luaElements =  elements.Where(e => Is(e, "Lua"));
         var assemblyElements = elements.Where(e => Is(e, "Assembly"));
 
         foreach (var element in luaElements)
         {
-            int fileCount = CountFiles(element, ".lua", modDirectory, gameDirectory, scanSummary);
+            int fileCount = CountFiles(element, ".lua", modDirectory, gameDirectory, scanSummary, countedFiles);
     
             if (ParseBoolAttribute(element, "RunUnrestricted"))
             {
@@ -90,11 +92,11 @@ public static class ScriptScanner
             
             if (ParseBoolAttribute(element, "IsScript")) 
             {
-                scanSummary.CSharpSourceFiles += CountFiles(element, ".cs", modDirectory, gameDirectory, scanSummary);
+                scanSummary.CSharpSourceFiles += CountFiles(element, ".cs", modDirectory, gameDirectory, scanSummary, countedFiles);
             }
             else 
             {
-                scanSummary.Dlls += CountFiles(element, ".dll", modDirectory, gameDirectory, scanSummary);
+                scanSummary.Dlls += CountFiles(element, ".dll", modDirectory, gameDirectory, scanSummary, countedFiles);
             }
         }
 
@@ -105,10 +107,9 @@ public static class ScriptScanner
     {
         return new ScriptSummary
         {
-            RestrictedLuaFiles = FilesIn(modDirectory, "Lua", "*.lua").Count(),         // CSharp/Shared is compiled together with CSharp/Client for the client (CSharp/Server is server-only).
-            CSharpSourceFiles = FilesIn(modDirectory, Path.Combine("CSharp", "Shared"), "*.cs").Count() + FilesIn(modDirectory, Path.Combine("CSharp", "Client"), "*.cs").Count(),
-
-            Dlls = FilesIn(modDirectory, Path.Combine("bin", "Client", targetPlatform.ToString()), "*.dll").Count()
+            RestrictedLuaFiles = FilesIn(modDirectory, "Lua", "*.lua").Count(),
+            CSharpSourceFiles = FilesIn(modDirectory, Path.Combine("CSharp", "Shared"), "*.cs").Count() + FilesIn(modDirectory, Path.Combine("CSharp", "Client"), "*.cs").Count() + FilesIn(modDirectory, Path.Combine("CSharp", "Server"), "*.cs").Count(),
+            Dlls = FilesIn(modDirectory, Path.Combine("bin", "Client", targetPlatform.ToString()), "*.dll").Count() + FilesIn(modDirectory, Path.Combine("bin", "Server", targetPlatform.ToString()), "*.dll").Count()
         };
     }
 
@@ -119,32 +120,44 @@ public static class ScriptScanner
             .Any(flag => flag.Equals("Any", StringComparison.OrdinalIgnoreCase) || flag.Equals(targetString, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static int CountFiles(XElement element, string fileExtension, string modDirectory, string? gameDirectory, ScriptSummary summary)
+    private static int CountFiles(XElement element, string fileExtension, string modDirectory, string? gameDirectory, ScriptSummary summary, HashSet<string> countedFiles)
     {
         int fileCount = 0;
+
         if (XmlUtils.GetAttribute(element, "File") is { } file)
         {
-            if (File.Exists(Resolve(file, modDirectory, gameDirectory)))
+            string filePath = Resolve(file, modDirectory, gameDirectory);
+
+            if (countedFiles.Add(filePath))
             {
-                fileCount++;
-            }
-            else 
-            {
-                summary.MissingFiles++; 
+                if (File.Exists(filePath))
+                {
+                    fileCount++;
+                }
+                else
+                {
+                    summary.MissingFiles++;
+                }
             }
         }
+
         if (XmlUtils.GetAttribute(element, "Folder") is { } folder)
         {
             string searchDirectory = Resolve(folder, modDirectory, gameDirectory);
-            if (Directory.Exists(searchDirectory))
+
+            if (countedFiles.Add(searchDirectory + "|" + fileExtension))
             {
-                fileCount += Directory.EnumerateFiles(searchDirectory, "*" + fileExtension, SearchOption.AllDirectories).Count();
-            }
-            else 
-            {
-                summary.MissingFiles++;
+                if (Directory.Exists(searchDirectory))
+                {
+                    fileCount += Directory.EnumerateFiles(searchDirectory, "*" + fileExtension, SearchOption.AllDirectories).Count();
+                }
+                else
+                {
+                    summary.MissingFiles++;
+                }
             }
         }
+
         return fileCount;
     }
 

@@ -12,9 +12,9 @@ namespace EnhancedModList.Safety;
 internal static class GameCompatibility
 {
     /// <summary>The game version this plugin was last tested on.</summary>
-    public static readonly Version TestedGameVersion = new(1, 15, 34, 1);
+    public static readonly Version TestedGameVersion = new(1, 15, 38, 1);
 
-    public static bool IsTestedGameVersion => GameMain.Version is { } version && version.Major == TestedGameVersion.Major && version.Minor == TestedGameVersion.Minor && version.Build == TestedGameVersion.Build;
+    public static bool IsTestedGameVersion => GameMain.Version is { } version && version.Major == TestedGameVersion.Major && version.Minor == TestedGameVersion.Minor;
 
     /// <summary>Checks if the fields the plugin interfaces with are present.</summary>
     public static List<string> FindMissingGameMembers()

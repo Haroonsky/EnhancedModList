@@ -34,6 +34,14 @@ internal static class ModListSettings
         MaxSize = 1024
     };
 
+    /// <summary>The last game version the player was told about the plugin being off</summary>
+    public static readonly StringSetting NotifiedGameVersion = new("notifiedgameversion".ToIdentifier(), defaultValue: "", label: "Notified game version")
+    {
+        ShowInUI = false,
+        SyncMode = SettingSyncMode.NoSync,
+        MaxSize = 64
+    };
+
     /// <summary>A folder only this plugin uses, kept across mod updates (the Workshop replaces the mod's own folder).</summary>
     public static string SaveFolder => SettingsService.SaveFolder;
 
@@ -42,6 +50,8 @@ internal static class ModListSettings
         SettingsService.RegisterSetting(Enabled);
         SettingsService.RegisterSetting(AllowUntestedGameVersions);
         SettingsService.RegisterSetting(LastError);
+        SettingsService.RegisterSetting(NotifiedGameVersion);
+        
         SettingsService.Load();
     }
 
