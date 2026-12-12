@@ -35,12 +35,13 @@ internal sealed class ModListDecorator
     private ModInteractionSolver? solver;
 
     private bool solverIsCurrent;
+    private ModInteractionSolver? appliedSolver;
+
+    private bool appliedSolverIsCurrent;
 
     private int appliedVersion = -1;
 
     private string appliedKey = "";
-
-    private int updateCount;
 
     /// <summary>The mod whose relations are highlighted (hovered, dragged or selected).</summary>
     private RowState? focus;
@@ -50,6 +51,9 @@ internal sealed class ModListDecorator
 
     private sealed class RowState(ContentPackage gamePackage, ModPackage package, string baseTooltip)
     {
+        /// <summary>Whether the tooltips were last built with fetched workshop data</summary>
+        public bool HasWorkshopInfo { get; set; }
+
         public ContentPackage GamePackage { get; } = gamePackage;
 
         public ModPackage Package { get; } = package;
@@ -66,8 +70,8 @@ internal sealed class ModListDecorator
         /// <summary>The what-if report the tooltip of a disabled row was last built from.</summary>
         public ModReport? WhatIfShown { get; set; }
 
-        /// <summary>True while the row shows our what-if tooltip instead of the game's own.</summary>
-        public bool HasWhatIfTooltip { get; set; }
+        // If the mod is a DLC such as Home&Harbor
+        public bool IsDlc { get; set; }
     }
 
     private ModListDecorator(MutableWorkshopMenu menu)
@@ -133,10 +137,13 @@ internal sealed class ModListDecorator
         {
             if (GetRowState(row) is not { } state) { continue; }
             row.ToolTip = state.BaseTooltip;
+            row.CanBeFocused = true;
             state.Badge?.Parent?.RemoveChild(state.Badge);
             if (state.Overlay is { } overlay) { row.RemoveChild(overlay); }
         }
         controller.Parent?.RemoveChild(controller);
+
+        if (menuReference.TryGetTarget(out var menu)) { menu.UpdateModListItemVisibility(); }
 
         focus = null;
         focusSolver = null;
@@ -172,8 +179,14 @@ internal sealed class ModListDecorator
                     CanBeFocused = true
                 };
 
-                // Makes the text badge appear before the games normal download/update buttons even though it's added after 
-                state.Badge.RectTransform.RepositionChildInHierarchy(content.CountChildren - 2);
+                // Makes the text badge appear before the games normal download/update buttons even though it's added after, unless it's a dlc
+                 if (!gamePackage.SteamDlcAppId.IsSome()) { state.Badge.RectTransform.RepositionChildInHierarchy(content.CountChildren - 2); }
+            }
+
+            if (gamePackage.SteamDlcAppId.IsSome())
+            {
+                state.IsDlc = true;
+                row.CanBeFocused = false;
             }
         }
 
@@ -192,7 +205,6 @@ internal sealed class ModListDecorator
             return;
         }
 
-        updateCount++;
         if (!menuReference.TryGetTarget(out var menu) || analysisService is null) { return; }
         analysisService.Poll();
 
@@ -212,17 +224,30 @@ internal sealed class ModListDecorator
             analysisService.Retain(resultKey => resultKey.StartsWith(orderKey, StringComparison.Ordinal));
         }
 
+        foreach (var dlcRow in GetAllRows())
+        {
+            if (GetRowState(dlcRow) is { IsDlc: true } dlcState) { dlcRow.Visible = IsEnabledRow(dlcRow) && MenuAccess.MatchesModFilter(menu, dlcState.GamePackage); }
+        }
+
         bool autoOrder = GameSettings.CurrentConfig.AutoOrderModList;
         var latest = analysisService.GetOrQueue(orderKey, order, urgent: true, knownLoaded, autoOrder);
         solverIsCurrent = latest is not null;
         if (latest is not null) { solver = latest; }
 
         // 2. Refresh badges and tooltips whenever a new result arrives or the order changes
-        if (appliedVersion != analysisService.Version || appliedKey != orderKey)
+        if (appliedVersion != analysisService.Version || appliedKey != orderKey || !ReferenceEquals(appliedSolver, solver) || appliedSolverIsCurrent != solverIsCurrent)
         {
             RefreshRows();
             appliedVersion = analysisService.Version;
             appliedKey = orderKey;
+            appliedSolver = solver;
+            appliedSolverIsCurrent = solverIsCurrent;
+        }
+
+        if (FindHoveredRow() is { } hoveredRow)
+        {
+            WorkshopInfo.RequestIfNeeded(hoveredRow.GamePackage);
+            if (WorkshopInfo.HasData(hoveredRow.GamePackage) != hoveredRow.HasWorkshopInfo) { appliedVersion = -1; }
         }
 
         // 3. What to highlight: the row being dragged, else the hovered row, else the selected row
@@ -238,10 +263,9 @@ internal sealed class ModListDecorator
 
         // A disabled mod: show what would happen if it were enabled at the bottom of the list
         focusSolver = analysisService.GetOrQueue(orderKey + "\n+" + focus.Package.FileKey, order.Append(focus.Package).ToArray(), urgent: false, autoOrder: autoOrder);
-        if (focusSolver?.GetReportForPackage(focus.Package) is { } whatIf && focus.Row is { } disabledRow && !ReferenceEquals(focus.WhatIfShown, whatIf))
+        if (focusSolver?.GetReportForPackage(focus.Package) is { } whatIf && focus.Badge is { } previewBadge && !ReferenceEquals(focus.WhatIfShown, whatIf))
         {
-            disabledRow.ToolTip = BuildTooltip(focus, whatIf, "If enabled at the bottom of the list:");
-            focus.HasWhatIfTooltip = true;
+            previewBadge.ToolTip = BuildTooltip(focus, whatIf, "If enabled at the bottom of the list:", includeBaseTooltip: false);
             focus.WhatIfShown = whatIf;
         }
     }
@@ -253,10 +277,7 @@ internal sealed class ModListDecorator
             if (list.DraggedElement is { } dragged && GetRowState(dragged) is { } draggedState) { return draggedState; }
         }
 
-        for (var component = GUI.MouseOn; component is not null; component = component.Parent)
-        {
-            if (GetRowState(component) is { } hoveredState) { return hoveredState; }
-        }
+        if (FindHoveredRow() is { } hoveredState) { return hoveredState; }
 
         foreach (var list in new[] { enabledList, disabledList })
         {
@@ -270,13 +291,15 @@ internal sealed class ModListDecorator
         foreach (var row in GetAllRows())
         {
             if (GetRowState(row) is not { } state) { continue; }
+            state.HasWorkshopInfo = WorkshopInfo.HasData(state.GamePackage);
 
             bool enabled = IsEnabledRow(row);
             var report = enabled && solverIsCurrent ? solver?.GetReportForPackage(state.Package) : null;
+            (string text, Color color) = state.IsDlc ? ("dlc", GUIStyle.Blue) : !enabled ? ("?", Color.White) : report is null ? ("...", GUIStyle.TextColorDim) : GetBadge(report);
 
             if (state.Badge is { } badge)
             {
-                (string text, Color color) = !enabled ? ("", Color.Transparent) : report is null ? ("...", GUIStyle.TextColorDim) : GetBadge(report);
+
                 badge.Text = text;
                 badge.TextColor = color;
 
@@ -284,26 +307,19 @@ internal sealed class ModListDecorator
                 badge.CanBeFocused = text.Length > 0;
             }
 
+            row.ToolTip = BuildRowTooltip(state, state.Badge is null ? null : text);
             state.WhatIfShown = null;
 
             if (!enabled)
             {
-                // Disabled rows have no symbol to hover so the what if text stays on the row
-                row.ToolTip = Compose(state.BaseTooltip, "Hover to see what this mod would change if enabled.");
-                state.HasWhatIfTooltip = true;
-                if (state.Badge is not null) { state.Badge.ToolTip = ""; }
+                if (state.Badge is { } previewBadge) { previewBadge.ToolTip = Compose("", "Enhanced Mod List: working out what this mod would change if enabled..."); }
                 continue;
             }
 
-            // Put the game's tooltip back if we replaced it so fetched workshop descriptions are visible in the meantime
-            if (state.HasWhatIfTooltip)
-            {
-                row.ToolTip = state.BaseTooltip;
-                state.HasWhatIfTooltip = false;
-            }
             if (state.Badge is { } symbol)
             {
-                symbol.ToolTip = report is null ? Compose("", "Enhanced Mod List: analysing load order...") : BuildTooltip(state, report, null, includeBaseTooltip: false);
+                string? heading = state.IsDlc ? "DLCs can only be enabled or disabled using the Extra Content tab. Drag other mods above or below them to change their load order.\n" : null;
+                symbol.ToolTip = report is null ? Compose("",(heading is null ? "" : heading + "\n") + "Enhanced Mod List: analysing load order...") : BuildTooltip(state, report, heading, includeBaseTooltip: false);
             }
         }
     }
@@ -311,7 +327,7 @@ internal sealed class ModListDecorator
     private static (string, Color) GetBadge(ModReport report)
     {
         if (report.IsRefused) { return ("X", GUIStyle.Red); }
-        if (report.UnexpectedlyLoaded is not null) { return ("?", GUIStyle.Orange); }
+        if (report.UnexpectedlyLoaded is not null) { return ("!?", GUIStyle.Orange); }
 
         bool broken = report.Blocks.Count > 0 || report.RemovedBy.Count > 0;
         bool missingScriptRuntime = report.Scan.Scripts is { HasScriptFiles: true } && !report.ScriptRuntimeEnabled && !report.IsScriptRuntime;
@@ -327,6 +343,15 @@ internal sealed class ModListDecorator
         if (loses) { return ("-", GUIStyle.Red); }
 
         return ("ok", Color.White);
+    }
+
+    private static RowState? FindHoveredRow()
+    {
+        for (var component = GUI.MouseOn; component is not null; component = component.Parent)
+        {
+            if (GetRowState(component) is { } hoveredState) { return hoveredState; }
+        }
+        return null;
     }
 
     // HIGHLIGHTING //
@@ -362,13 +387,37 @@ internal sealed class ModListDecorator
     private static RichString BuildTooltip(RowState state, ModReport report, string? heading, bool includeBaseTooltip = true)
     {
         var builder = new StringBuilder();
-        if (heading is not null) { builder.Append(Colorize(heading, "#E4D9A7")).Append('\n'); }
+        if (heading is not null) { builder.Append(Colorize(heading, "#FFFFFF")).Append('\n'); }
 
-        foreach (var line in ReportFormatter.SummarizeReport(report, includeLegend: true))
+        var lines = ReportFormatter.SummarizeReport(report);
+
+        if (report.HasAnyOverlapWithMods) { lines.Add(new(Tone.Muted, ReportFormatter.Legend)); }
+
+        foreach (var line in lines)
         {
             builder.Append(Colorize(line.Text, GetToneColor(line.Tone))).Append('\n');
         }
+
         return Compose(includeBaseTooltip ? state.BaseTooltip : "", builder.ToString().TrimEnd(), alreadyRich: true);
+    }
+
+    private static RichString BuildRowTooltip(RowState state, string? symbol)
+    {
+        var builder = new StringBuilder();
+
+        if (symbol is not null)
+        {
+            builder.Append(Colorize($"Hover over the '{symbol}' symbol to view the mods interactions",  GetToneColor(Tone.Muted))).Append('\n').Append('\n');
+        }
+    
+        foreach (var line in WorkshopInfo.GetLines(state.GamePackage, state.Package.DefinesGameVersion))
+        {
+            builder.Append(Colorize(line.Text, GetToneColor(line.Tone))).Append('\n');
+        }
+    
+        if (WorkshopInfo.GetDescription(state.GamePackage) is { } description) { builder.Append('\n').Append(Escape(description)); }
+    
+        return Compose(state.BaseTooltip, builder.ToString().TrimEnd(), alreadyRich: true);
     }
 
     private static RichString Compose(string baseTooltip, string text, bool alreadyRich = false)

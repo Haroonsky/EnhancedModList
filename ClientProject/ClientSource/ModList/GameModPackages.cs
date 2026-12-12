@@ -1,3 +1,4 @@
+using System.Xml;
 using Barotrauma;
 using EnhancedModList.ModAnalyzer;
 
@@ -36,6 +37,7 @@ internal sealed class GameModPackages
             SteamAppId = package.SteamDlcAppId.TryUnwrap(out var appId) ? appId.Value.ToString() : null,
             AltNames = package.AltNames.ToList(),
             Dependencies = package.Dependencies.Select(CreateDependency).ToList(),
+            DefinesGameVersion = DefinesGameVersion(package.Path),
             Tag = package
         };
 
@@ -66,6 +68,29 @@ internal sealed class GameModPackages
             _ => DependencyOrder.None
         }
     };
+
+    private static bool DefinesGameVersion(string fileListPath)
+    {
+        try
+        {
+            using var reader = XmlReader.Create(fileListPath);
+            if (reader.MoveToContent() != XmlNodeType.Element) { return false; }
+    
+            while (reader.MoveToNextAttribute())
+            {
+                if (reader.Name.Equals("gameversion", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        catch (Exception)
+        {
+            // Unreadable here means the game couldnt read it either
+            return true;
+        }
+    }
 
     // Onnly readable due to the publicized assemblies
     private static FileConditional CreateConditional(ContentPackage.FileConditional conditional)

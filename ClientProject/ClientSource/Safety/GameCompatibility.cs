@@ -36,7 +36,10 @@ internal static class GameCompatibility
                 missing.Add($"MutableWorkshopMenu.{name}()");
             }
         }
-
+        
+        CheckField("modsListFilter", typeof(GUITextBox));
+        CheckMethod("ModNameMatches", typeof(bool));
+        CheckMethod("UpdateModListItemVisibility", typeof(void));
         CheckField("enabledRegularModsList", typeof(GUIListBox));
         CheckField("disabledRegularModsList", typeof(GUIListBox));
         CheckField("enabledCoreDropdown", typeof(GUIDropDown));

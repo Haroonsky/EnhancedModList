@@ -121,6 +121,8 @@ public sealed class ModPackage(string fileKey, string packageName, bool isCorePa
     public IReadOnlyList<ModDependency> Dependencies { get; init; } = [];
 
     public object? Tag { get; init; }
+
+    public bool DefinesGameVersion;
 }
 
 /// <summary>

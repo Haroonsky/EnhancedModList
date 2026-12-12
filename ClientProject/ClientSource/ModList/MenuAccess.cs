@@ -18,6 +18,8 @@ internal static class MenuAccess
     /// <summary>The core package currently picked in the dropdown</summary>
     public static CorePackage? GetSelectedCore(MutableWorkshopMenu menu) => menu.enabledCoreDropdown.SelectedData as CorePackage ?? ContentPackageManager.EnabledPackages.Core; //This differs from the applied core package
 
+   public static bool MatchesModFilter(MutableWorkshopMenu menu, ContentPackage package) => menu.ModNameMatches(package, menu.modsListFilter.Text);
+
     /// <summary>
     /// Enabled mods heading above the enabled list
     /// </summary>
