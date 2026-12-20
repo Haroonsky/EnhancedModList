@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Barotrauma;
 using Barotrauma.Steam;
@@ -11,6 +12,10 @@ namespace EnhancedModList.ModList;
 internal sealed class ModListDecorator
 {
     private static ModListDecorator? current;
+
+    private readonly ModListSorter disabledListSorter = new();
+
+    private int appliedSubscriptionVersion = -1;
 
     private static readonly GameModPackages Packages = new();
 
@@ -105,7 +110,8 @@ internal sealed class ModListDecorator
             // Running again, so an error that turned the plugin off earlier has been dealt with
             PluginGuard.ClearLastError();
         }
-        current.DecorateRows();
+
+        current.DecorateRows(menu);
     }
 
     /// <summary>Removes everything we added. Called when the plugin unloads.</summary>
@@ -143,6 +149,9 @@ internal sealed class ModListDecorator
         }
         controller.Parent?.RemoveChild(controller);
 
+        // Detach the disabled mod list sorter
+        disabledListSorter.Detach();
+
         if (menuReference.TryGetTarget(out var menu)) { menu.UpdateModListItemVisibility(); }
 
         focus = null;
@@ -158,8 +167,10 @@ internal sealed class ModListDecorator
 
     private bool IsEnabledRow(GUIComponent row) => row.RectTransform.Parent == enabledList.Content.RectTransform;
 
-    private void DecorateRows()
+    private void DecorateRows(MutableWorkshopMenu menu)
     {
+        SubscriptionInfo.RequestSubscriptionInfo();
+
         foreach (var row in GetAllRows())
         {
             if (row.UserData is not ContentPackage gamePackage || GetRowState(row) is not null) { continue; }
@@ -189,6 +200,8 @@ internal sealed class ModListDecorator
                 row.CanBeFocused = false;
             }
         }
+
+        disabledListSorter.Attach(menu);
 
         // refresh badges and tooltips on the next update
         appliedKey = "";
@@ -229,15 +242,19 @@ internal sealed class ModListDecorator
             if (GetRowState(dlcRow) is { IsDlc: true } dlcState) { dlcRow.Visible = IsEnabledRow(dlcRow) && MenuAccess.MatchesModFilter(menu, dlcState.GamePackage); }
         }
 
+
+        disabledListSorter.Update(menu);
+
         bool autoOrder = GameSettings.CurrentConfig.AutoOrderModList;
         var latest = analysisService.GetOrQueue(orderKey, order, urgent: true, knownLoaded, autoOrder);
         solverIsCurrent = latest is not null;
         if (latest is not null) { solver = latest; }
 
         // 2. Refresh badges and tooltips whenever a new result arrives or the order changes
-        if (appliedVersion != analysisService.Version || appliedKey != orderKey || !ReferenceEquals(appliedSolver, solver) || appliedSolverIsCurrent != solverIsCurrent)
+        if (appliedVersion != analysisService.Version || appliedKey != orderKey || !ReferenceEquals(appliedSolver, solver) || appliedSolverIsCurrent != solverIsCurrent || appliedSubscriptionVersion != SubscriptionInfo.subscriptionInfoVersion)
         {
             RefreshRows();
+            appliedSubscriptionVersion = SubscriptionInfo.subscriptionInfoVersion;
             appliedVersion = analysisService.Version;
             appliedKey = orderKey;
             appliedSolver = solver;
@@ -307,7 +324,9 @@ internal sealed class ModListDecorator
                 badge.CanBeFocused = text.Length > 0;
             }
 
-            row.ToolTip = BuildRowTooltip(state, state.Badge is null ? null : text);
+            DateTime? SubscribedDate = SubscriptionInfo.GetSubscribedDate(state.GamePackage);
+
+            row.ToolTip = BuildRowTooltip(state, state.Badge is null ? null : text, SubscribedDate);
             state.WhatIfShown = null;
 
             if (!enabled)
@@ -401,7 +420,7 @@ internal sealed class ModListDecorator
         return Compose(includeBaseTooltip ? state.BaseTooltip : "", builder.ToString().TrimEnd(), alreadyRich: true);
     }
 
-    private static RichString BuildRowTooltip(RowState state, string? symbol)
+    private static RichString BuildRowTooltip(RowState state, string? symbol, DateTime? subscribedDate)
     {
         var builder = new StringBuilder();
 
@@ -417,6 +436,11 @@ internal sealed class ModListDecorator
     
         if (WorkshopInfo.GetDescription(state.GamePackage) is { } description) { builder.Append('\n').Append(Escape(description)); }
     
+        if (subscribedDate is not null) {
+            builder.Append('\n').Append('\n');
+            builder.Append(Colorize($"Subscribed since: {subscribedDate.Value.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}", GetToneColor(Tone.Muted)));
+        }
+
         return Compose(state.BaseTooltip, builder.ToString().TrimEnd(), alreadyRich: true);
     }
 
