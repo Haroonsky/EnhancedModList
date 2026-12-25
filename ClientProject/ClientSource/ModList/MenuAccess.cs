@@ -25,5 +25,14 @@ internal static class MenuAccess
     /// </summary>
     public static GUITextBlock? GetEnabledListHeading(MutableWorkshopMenu menu) => menu.enabledRegularModsList.Parent?.Children.OfType<GUITextBlock>().FirstOrDefault();
 
+    /// <summary>
+    /// The area right of the core package dropdown. Its row of padding and the refresh and update buttons is centered vertically, level with the dropdown.
+    /// The dropdown's parent is the left column of a row whose last column is this area
+    /// </summary>
+    public static GUILayoutGroup? GetAreaRightOfCoreDropdown(MutableWorkshopMenu menu) => menu.enabledCoreDropdown.Parent is { Parent: { } row } leftColumn && row.Children.OfType<GUILayoutGroup>().LastOrDefault() is { } area && area != leftColumn ? area : null;
+
+    /// <summary>The refresh button, the first button in the row right of the core package dropdown</summary>
+    public static GUIButton? GetRefreshButton(GUILayoutGroup areaRightOfCoreDropdown) => areaRightOfCoreDropdown.GetChild<GUILayoutGroup>()?.GetChild<GUIButton>();
+
     public static GUILayoutGroup? GetRowContent(GUIComponent row) => row.GetChild<GUILayoutGroup>();
 }

@@ -1,6 +1,7 @@
 ﻿using Barotrauma.Plugins;
 using EnhancedModList.ModList;
 using EnhancedModList.Safety;
+using EnhancedModList.SavedLists;
 using Microsoft.Xna.Framework;
 
 namespace EnhancedModList;
@@ -36,7 +37,11 @@ public partial class Plugin
         if (PluginGuard.GetInactiveReason() is { } reason)
         {
             DebugConsole.NewMessage("Enhanced Mod List: " + reason, Color.Orange);
+            return;
         }
+
+        // Check for mods that were disabled before EML ran
+        PluginGuard.Run("checking for disabled mods", DisabledModsCheck.OnStartup);
     }
 
     private static void RegisterCommands()

@@ -129,6 +129,15 @@ public sealed class ModReport(PackageScan scan, int index)
     /// <summary>True if this mod is Lua For Barotrauma itself</summary>
     public bool IsScriptRuntime { get; internal set; }
 
+    /// <summary>
+    /// This mod's order rules (order="Above"/"Below" on a dependency) whose other mod is in the list, and where this mod wants to be relative to it.
+    /// Only filled when auto ordering is on, since the game ignores the rules otherwise
+    /// </summary>
+    public List<(ModPackage Other, DependencyOrder Order)> OrderRules { get; } = [];
+
+    /// <summary>The other mods whose order rules form a loop with this one, so auto ordering can't sort the list. Only filled when auto ordering is on</summary>
+    public List<ModPackage> OrderCycle { get; } = [];
+
     public bool HasAnyOverlapWithMods => !Package.IsCorePackage && (IsRefused || UnexpectedlyLoaded is not null || Blocks.Count > 0 || WinsOver.Keys.Any(mod => !mod.IsCorePackage) || LosesTo.Count > 0 || Removes.Keys.Any(mod => !mod.IsCorePackage) || RemovedBy.Count > 0);
 }
 
@@ -147,6 +156,9 @@ public sealed class ModInteractionSolver
 
     public bool AutoOrderFailed { get; }
 
+    /// <summary>Groups of mods whose order rules form a loop, each in list order. Empty unless auto ordering failed</summary>
+    public IReadOnlyList<IReadOnlyList<ModPackage>> OrderCycles { get; } = [];
+
     public Dictionary<ComponentKey, KeyResolution> Keys { get; } = [];
 
     public IReadOnlyDictionary<ModPackage, ModReport> Reports => reports;
@@ -156,14 +168,16 @@ public sealed class ModInteractionSolver
         this.knownLoaded = knownLoaded ?? [];
 
         var regular = order.Skip(1).ToList();
+        var orderEdges = autoOrder ? GetOrderEdges(regular) : new HashSet<(PackageScan Upper, PackageScan Lower)>();
         if (autoOrder)
         {
-            if (TrySortByDependencies(regular, out var sorted))
+            if (TrySortByDependencies(regular, [.. orderEdges], out var sorted))
             {
                 regular = sorted;
             }
             else {
                 AutoOrderFailed = true;
+                OrderCycles = FindOrderCycles(regular, orderEdges);
             }
         }
         Order = order.Take(1).Concat(regular).ToList();
@@ -172,6 +186,8 @@ public sealed class ModInteractionSolver
         {
             reports[Order[i].Package] = new ModReport(Order[i], i);
         }
+
+        if (autoOrder) { AddOrderRules(); }
 
         CheckDependencies();
         SimulateLoading();
@@ -207,19 +223,8 @@ public sealed class ModInteractionSolver
     /// <summary>
     /// Mirror of Barotraumas internal ToolBox.TryTopologicalSort for resolving mod load orders
     /// </summary>
-    private static bool TrySortByDependencies(List<PackageScan> regular, out List<PackageScan> sorted)
+    private static bool TrySortByDependencies(List<PackageScan> regular, HashSet<(PackageScan Upper, PackageScan Lower)> edges, out List<PackageScan> sorted)
     {
-        var edges = new HashSet<(PackageScan Upper, PackageScan Lower)>();
-        foreach (var scan in regular)
-        {
-            foreach (var dependency in scan.Package.Dependencies)
-            {
-                if (regular.FirstOrDefault(other => dependency.Matches(other.Package)) is not { } target || target == scan) { continue; }
-                if (dependency.Order == DependencyOrder.Below) { edges.Add((target, scan)); }
-                if (dependency.Order == DependencyOrder.Above) { edges.Add((scan, target)); }
-            }
-        }
-
         sorted = [];
         var available = regular.Where(node => edges.All(edge => edge.Lower != node)).ToList();
         while (available.Count > 0)
@@ -244,6 +249,112 @@ public sealed class ModInteractionSolver
 
         // Desired load order causes a cycle
         return edges.Count == 0;
+    }
+
+    /// <summary>Which mod each order rule wants higher in the list, the same pairs the game sorts by</summary>
+    private static HashSet<(PackageScan Upper, PackageScan Lower)> GetOrderEdges(List<PackageScan> regular)
+    {
+        var edges = new HashSet<(PackageScan Upper, PackageScan Lower)>();
+        foreach (var scan in regular)
+        {
+            foreach (var dependency in scan.Package.Dependencies)
+            {
+                if (FindOrderTarget(regular, scan, dependency) is not { } target) { continue; }
+                if (dependency.Order == DependencyOrder.Below) { edges.Add((target, scan)); }
+                if (dependency.Order == DependencyOrder.Above) { edges.Add((scan, target)); }
+            }
+        }
+        return edges;
+    }
+
+    /// <summary>The mod in the list an order rule refers to, or null if it isn't in the list or the rule has no order</summary>
+    private static PackageScan? FindOrderTarget(List<PackageScan> regular, PackageScan scan, ModDependency dependency)
+    {
+        if (dependency.Order == DependencyOrder.None) { return null; }
+        var target = regular.FirstOrDefault(other => dependency.Matches(other.Package));
+        return target == scan ? null : target;
+    }
+
+    private void AddOrderRules()
+    {
+        var regular = Order.Skip(1).ToList();
+        foreach (var scan in regular)
+        {
+            var rules = reports[scan.Package].OrderRules;
+            foreach (var dependency in scan.Package.Dependencies)
+            {
+                if (FindOrderTarget(regular, scan, dependency) is { } target && !rules.Contains((target.Package, dependency.Order)))
+                {
+                    rules.Add((target.Package, dependency.Order));
+                }
+            }
+        }
+
+        foreach (var cycle in OrderCycles)
+        {
+            foreach (var package in cycle) { reports[package].OrderCycle.AddRange(cycle.Where(other => other != package)); }
+        }
+    }
+
+    /// <summary>
+    /// The groups of mods whose rules lead back to themselves (strongly connected components with more than one mod).
+    /// Mods that are only stuck below a loop aren't part of it, so they aren't marked
+    /// </summary>
+    private static List<IReadOnlyList<ModPackage>> FindOrderCycles(List<PackageScan> regular, HashSet<(PackageScan Upper, PackageScan Lower)> edges)
+    {
+        var next = regular.ToDictionary(scan => scan, _ => new List<PackageScan>());
+        foreach (var (upper, lower) in edges) { next[upper].Add(lower); }
+
+        // Tarjan's algorithm
+        var indices = new Dictionary<PackageScan, int>();
+        var lowLinks = new Dictionary<PackageScan, int>();
+        var stack = new Stack<PackageScan>();
+        var onStack = new HashSet<PackageScan>();
+        var components = new List<List<PackageScan>>();
+
+        void Visit(PackageScan scan)
+        {
+            indices[scan] = lowLinks[scan] = indices.Count;
+            stack.Push(scan);
+            onStack.Add(scan);
+
+            foreach (var other in next[scan])
+            {
+                if (!indices.ContainsKey(other))
+                {
+                    Visit(other);
+                    lowLinks[scan] = Math.Min(lowLinks[scan], lowLinks[other]);
+                }
+                else if (onStack.Contains(other))
+                {
+                    lowLinks[scan] = Math.Min(lowLinks[scan], indices[other]);
+                }
+            }
+
+            if (lowLinks[scan] != indices[scan]) { return; }
+
+            var component = new List<PackageScan>();
+            PackageScan member;
+            do
+            {
+                member = stack.Pop();
+                onStack.Remove(member);
+                component.Add(member);
+            }
+            while (member != scan);
+            components.Add(component);
+        }
+
+        foreach (var scan in regular)
+        {
+            if (!indices.ContainsKey(scan)) { Visit(scan); }
+        }
+
+        return components
+            .Where(component => component.Count > 1)
+            .Select(component => (IReadOnlyList<ModPackage>)component.OrderBy(regular.IndexOf).Select(scan => scan.Package).ToList())
+            .OrderBy(cycle => regular.FindIndex(scan => scan.Package == cycle[0]))
+            .ToList();
     }
 
     private void CheckDependencies()

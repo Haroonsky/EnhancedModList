@@ -1,7 +1,7 @@
-using System.Globalization;
 using System.Text;
 using Barotrauma;
 using EnhancedModList.ModAnalyzer;
+using EnhancedModList.Utils;
 
 namespace EnhancedModList.ModList;
 
@@ -34,7 +34,7 @@ internal static class WorkshopInfo
             DateTime updateTime = workshopItem.LatestUpdateTime;
             int daysSinceUpdate = (int)(DateTime.UtcNow - updateTime).TotalDays;
 
-            lines.Add(new(daysSinceUpdate >= 365 ? Tone.Warning : Tone.Heading, $"Updated on the workshop {FormatTimeAgo(daysSinceUpdate)} ({updateTime.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)})"));
+            lines.Add(new(daysSinceUpdate >= 365 ? Tone.Warning : Tone.Heading, $"Updated on the workshop {TimeText.Ago(updateTime)} ({TimeText.Date(updateTime)})"));
 
             // Same comparison the game uses to decide whether an installed mod is out of date
             if (gamePackage.InstallTime.TryUnwrap(out var installTime) && updateTime > installTime.ToUtcValue())
@@ -68,16 +68,5 @@ internal static class WorkshopInfo
         }
 
         return null;
-    }
-
-    private static string FormatTimeAgo(int days)
-    {
-
-        if (days < 1) { return "today"; }
-        if (days < 2) { return "yesterday"; }
-        if (days < 30) { return $"{days} days ago"; }
-        if (days < 365) { return (days / 30) == 1 ? "1 month ago" : $"{(days / 30)} months ago"; }
-
-        return (days / 365) == 1 ? "1 year ago" : $"{days / 365} years ago";
     }
 }

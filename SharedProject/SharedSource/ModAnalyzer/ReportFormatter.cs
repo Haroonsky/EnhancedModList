@@ -14,7 +14,9 @@ public enum Tone
     Bad,
     Warning,
     Info,
-    Muted
+    Muted,
+    /// <summary>Auto ordering rules, so they stand out from the content lines</summary>
+    Order
 }
 
 public readonly record struct SummaryLine(Tone Tone, string Text);
@@ -41,6 +43,12 @@ public static class ReportFormatter
     {
         var lines = new List<SummaryLine>();
 
+        // Shown even for refused mods, since the loop affects the whole list
+        if (report.OrderCycle.Count > 0)
+        {
+            lines.Add(new(Tone.Warning, $"This mods order rules form a loop with {Names(report.OrderCycle)} preventing auto ordering from working. Disable one of the two mods or turn off auto ordering."));
+        }
+
         if (report.IsRefused)
         {
             AddRefusalLines(lines, report);
@@ -49,7 +57,7 @@ public static class ReportFormatter
 
         if (report.UnexpectedlyLoaded is { } mismatch)
         {
-            lines.Add(new(Tone.Warning, $"Enhanced Mod List expected the game to refuse this mod ({mismatch}), but the game loaded it fine. Please report this issue with this mod's name."));
+            lines.Add(new(Tone.Warning, $"Enhanced Mod List expected the game to refuse this mod ({mismatch}), but the game loaded it fine. Please report this issue with this mods name."));
         }
 
         Section(lines, report.Blocks, Tone.Bad, (mod, definitions) => $"Blocks {mod.Name}: both define {Describe(definitions)} without <Override>, so the game refuses to enable {mod.Name}");
@@ -83,6 +91,8 @@ public static class ReportFormatter
         //Section(lines, report.ExtendedBy, Tone.Info, (mod, identifiers) => $"Extended by {mod.Name}: {PluralizeText(identifiers.Count, "item")} ({Examples(identifiers)})");
         //Section(lines, report.VariantsMadeBy, Tone.Info, (mod, identifiers) => $"Variants made by {mod.Name}: {Examples(identifiers)}");
 
+        AddOrderRuleLines(lines, report);
+
         AddScriptLines(lines, report);
 
         if (report.MissingReferences.Count > 0)
@@ -94,7 +104,7 @@ public static class ReportFormatter
 
         if (lines.Count == 0)
         {
-            lines.Add(new(Tone.Muted, "No content EML recognises."));
+            lines.Add(new(Tone.Muted, "No content Enhanced Mod List recognises."));
         }
 
         if (report.Blocks.Count > 0) { lines.Add(new(Tone.Muted, OrderNote)); }
@@ -162,6 +172,16 @@ public static class ReportFormatter
         }
     }
 
+    /// <summary>The mod's order rules for other mods in the list. The solver only fills them when auto ordering is on</summary>
+    private static void AddOrderRuleLines(List<SummaryLine> lines, ModReport report)
+    {
+        var below = report.OrderRules.Where(rule => rule.Order == DependencyOrder.Below).Select(rule => rule.Other).ToList();
+        var above = report.OrderRules.Where(rule => rule.Order == DependencyOrder.Above).Select(rule => rule.Other).ToList();
+
+        if (below.Count > 0) { lines.Add(new(Tone.Order, $"Will be auto ordered below {Names(below)}")); }
+        if (above.Count > 0) { lines.Add(new(Tone.Order, $"Will be auto ordered above {Names(above)}")); }
+    }
+
     private static void AddFootnotes(List<SummaryLine> lines, ModReport report)
     {
         var extras = new List<string>();
@@ -214,6 +234,13 @@ public static class ReportFormatter
                 : $"{PluralizeText(group.Count(), group.Key)} ({Examples(group.Select(definition => definition.DisplayIdentifier).ToList())})");
 
         return string.Join(", ", parts);
+    }
+
+    /// <summary>"Mod A, Mod B, +2 more"</summary>
+    public static string Names(IReadOnlyCollection<ModPackage> mods)
+    {
+        int more = mods.Count - ModsPerSection;
+        return string.Join(", ", mods.Take(ModsPerSection).Select(mod => mod.Name)) + (more > 0 ? $", +{more} more" : "");
     }
 
     private static string Examples(IReadOnlyCollection<string> identifiers)

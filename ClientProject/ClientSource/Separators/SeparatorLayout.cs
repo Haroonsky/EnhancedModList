@@ -19,6 +19,9 @@ public sealed class Separator(string title, string? id = null)
 
     /// <summary>The mod directly above the separator, or null if it was at the top</summary>
     public string? AfterKey { get; set; }
+
+    /// <summary>Which of SeparatorColors.Presets the separator uses. 0 is the default</summary>
+    public byte ColorIndex { get; set; }
 }
 
 public readonly record struct LayoutRow(Separator? Separator, string? ModKey)
@@ -96,6 +99,8 @@ public sealed class SeparatorLayout
     public XDocument ToXml() => new(new XElement("ModListSeparators", Separators.Select(separator => new XElement("Separator",
         new XAttribute("id", separator.Id),
         new XAttribute("title", separator.Title),
+        // Left out for the default, so files from before colors existed look the same
+        separator.ColorIndex == 0 ? null : new XAttribute("color", separator.ColorIndex),
         separator.AfterKey is null ? null : new XAttribute("after", separator.AfterKey),
         separator.Members.Select(member => new XElement("Mod", new XAttribute("key", member)))))));
 
@@ -106,7 +111,8 @@ public sealed class SeparatorLayout
         {
             var separator = new Separator(element.Attribute("title")?.Value ?? "Separator", element.Attribute("id")?.Value)
             {
-                AfterKey = element.Attribute("after")?.Value
+                AfterKey = element.Attribute("after")?.Value,
+                ColorIndex = byte.TryParse(element.Attribute("color")?.Value, out byte colorIndex) ? colorIndex : (byte)0
             };
             separator.Members.AddRange(element.Elements("Mod").Select(member => member.Attribute("key")?.Value).OfType<string>());
             layout.Separators.Add(separator);

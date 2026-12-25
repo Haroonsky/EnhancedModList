@@ -1,5 +1,6 @@
 using Barotrauma;
 using EnhancedModList.ModList;
+using EnhancedModList.Separators;
 
 namespace EnhancedModList.Safety;
 

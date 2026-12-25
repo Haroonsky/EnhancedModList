@@ -1,6 +1,9 @@
+using HarmonyLib;
+using Barotrauma;
 using Barotrauma.Steam;
 using EnhancedModList.Safety;
-using HarmonyLib;
+using EnhancedModList.SavedLists;
+using EnhancedModList.Separators;
 
 namespace EnhancedModList.ModList;
 
@@ -15,6 +18,39 @@ internal static class ModListPatches
     {
         var original = AccessTools.Method(typeof(MutableWorkshopMenu), nameof(MutableWorkshopMenu.PopulateInstalledModLists));
         harmony.Patch(original, postfix: new HarmonyMethod(typeof(ModListPatches), nameof(PopulateInstalledModListsPostfix)));
+
+        var visibilityMethod = AccessTools.Method(typeof(MutableWorkshopMenu), nameof(MutableWorkshopMenu.UpdateModListItemVisibility));
+        harmony.Patch(visibilityMethod, postfix: new HarmonyMethod(typeof(ModListPatches), nameof(UpdateModListItemVisibilityPostfix)));
+
+        var applyMethod = AccessTools.Method(typeof(MutableWorkshopMenu), "Apply");
+        harmony.Patch(applyMethod, prefix: new HarmonyMethod(typeof(ModListPatches), nameof(ApplyPrefix)), finalizer: new HarmonyMethod(typeof(ModListPatches), nameof(ApplyFinalizer)));
+
+        var setRegularMethod = AccessTools.Method(typeof(ContentPackageManager.EnabledPackages), nameof(ContentPackageManager.EnabledPackages.SetRegular));
+        harmony.Patch(setRegularMethod, postfix: new HarmonyMethod(typeof(ModListPatches), nameof(SetRegularPostfix)));
+    }
+
+    private static void ApplyPrefix()
+    {
+        if (PluginGuard.IsActive)
+        {
+            DisabledModsCheck.BeforeApply();
+        }
+    }
+
+    private static void ApplyFinalizer(Exception? __exception)
+    {
+        if (PluginGuard.IsActive)
+        {
+            PluginGuard.Run("recording the applied mod list", () => DisabledModsCheck.AfterApply(succeeded: __exception is null));
+        }
+    }
+
+    private static void SetRegularPostfix()
+    {
+        if (PluginGuard.IsActive)
+        {
+            PluginGuard.Run("checking for disabled mods", DisabledModsCheck.AfterEnabledModsSet);
+        }
     }
 
     private static void PopulateInstalledModListsPostfix(MutableWorkshopMenu __instance)
@@ -26,6 +62,15 @@ internal static class ModListPatches
         }
 
         Decorate(__instance);
+    }
+
+    private static void UpdateModListItemVisibilityPostfix(MutableWorkshopMenu __instance)
+    {
+        if (!PluginGuard.IsActive)
+        {
+            return;
+        }
+        PluginGuard.Run("updating mod list visibility", () => ModListVisibility.ApplyVisibility(__instance));
     }
 
     public static void Decorate(MutableWorkshopMenu menu)

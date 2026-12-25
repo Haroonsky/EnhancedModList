@@ -8,9 +8,8 @@ namespace EnhancedModList.ModList;
 
 /// <summary>
 /// Handles seperator support in the mod list.
-/// Since the game doesn't support this natively they're saved separately from the games own mod lists. 
-/// This unfortunately means they can't be shared as easily between players and they do not disappear when a mod list is loaded.
-/// TODO: Fix this in the future
+/// Since the game doesn't support this natively, the current separators are saved in EML's own Separators.xml.
+/// Saved mod lists keep their own copy in their sidecar file, which replaces the current separators when the list is loaded (see ModListsWindow).
 /// </summary>
 
 internal sealed class SeparatorRows
@@ -190,11 +189,11 @@ internal sealed class SeparatorRows
         var row = new GUIFrame(new RectTransform(new Vector2(1.0f, 0.08f), enabledList.Content.RectTransform), style: "ListBoxElement")
         {
             UserData = new SeparatorMarker(separator),
-            Color = RowTint,
+            Color = SeparatorColors.Get(separator.ColorIndex).RowTint,
             ToolTip = "Separator. Drag it like a mod; double-click to rename, right-click for more options."
         };
 
-        new GUITextBlock(new RectTransform(new Vector2(0.95f, 1.0f), row.RectTransform, Anchor.Center), separator.Title, textColor: TitleColor, font: GUIStyle.SubHeadingFont, textAlignment: Alignment.CenterLeft)
+        new GUITextBlock(new RectTransform(new Vector2(0.95f, 1.0f), row.RectTransform, Anchor.Center), separator.Title, textColor: SeparatorColors.Get(separator.ColorIndex).TitleColor, font: GUIStyle.SubHeadingFont, textAlignment: Alignment.CenterLeft)
         {
             CanBeFocused = false
         };
@@ -218,6 +217,9 @@ internal sealed class SeparatorRows
         GUIContextMenu.CreateContextMenu(PlayerInput.MousePosition, separator.Title, null,
             new ContextMenuOption("Rename", isEnabled: true, () => PluginGuard.Run("renaming a separator", () => AskToRename(separator))),
             new ContextMenuOption("Add separator below", isEnabled: true, () => PluginGuard.Run("adding a separator", () => AddSeparator(below: separator))),
+            new ContextMenuOption("Color", isEnabled: true, SeparatorColors.Presets
+                .Select((preset, index) => new ContextMenuOption(preset.Name, isEnabled: index != separator.ColorIndex, () => PluginGuard.Run("coloring a separator", () => SetColor(separator, (byte)index))))
+                .ToArray()),
             new ContextMenuOption("Delete separator", isEnabled: true, () => PluginGuard.Run("deleting a separator", () => DeleteSeparator(separator))));
     }
 
@@ -239,6 +241,22 @@ internal sealed class SeparatorRows
         // Update() notices the new row next frame, records its position and saves
 
         AskToRename(separator);
+    }
+
+    private void SetColor(Separator separator, byte colorIndex)
+    {
+        separator.ColorIndex = colorIndex;
+        SeparatorColors.Preset preset = SeparatorColors.Get(colorIndex);
+        if (FindRow(separator) is { } row)
+        {
+            row.Color = preset.RowTint;
+            if (row.GetChild<GUITextBlock>() is { } title)
+            {
+                title.TextColor = preset.TitleColor;
+            }
+        }
+        // The color isn't part of the signature Update() watches, so save right away
+        SaveLayout();
     }
 
     private void DeleteSeparator(Separator separator)
@@ -289,6 +307,30 @@ internal sealed class SeparatorRows
     }
 
     private GUIComponent? FindRow(Separator separator) => enabledList.Content.Children.FirstOrDefault(row => row.UserData is SeparatorMarker marker && marker.Separator == separator);
+
+    // SAVED MOD LISTS //
+
+    /// <summary>A copy of the current separators, placed as they are in the enabled list right now. Mod keys are the packages' paths</summary>
+    public static SeparatorLayout CaptureLayout()
+    {
+        layout ??= LoadLayout();
+
+        // Records the rows as they are now, in case the per-frame update hasn't noticed a change yet
+        if (current is not null)
+        {
+            layout.Capture(current.GetCurrentRows());
+        }
+        return SeparatorLayout.FromXml(layout.ToXml());
+    }
+
+    /// <summary>
+    /// Replaces the current separators, e.g. with a loaded mod list's, and saves them. They're put into the list by the next OnListsPopulated
+    /// </summary>
+    public static void ReplaceLayout(SeparatorLayout newLayout)
+    {
+        layout = newLayout;
+        SaveLayout();
+    }
 
     // SAVING //
 

@@ -1,9 +1,10 @@
-using System.Globalization;
 using System.Text;
 using Barotrauma;
 using Barotrauma.Steam;
 using EnhancedModList.ModAnalyzer;
 using EnhancedModList.Safety;
+using EnhancedModList.SavedLists;
+using EnhancedModList.Utils;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 
@@ -12,10 +13,27 @@ namespace EnhancedModList.ModList;
 internal sealed class ModListDecorator
 {
     private static ModListDecorator? current;
-
     private readonly ModListSorter disabledListSorter = new();
+    private readonly ModListVisibility modListVisibility = new();
+    private readonly ModListsWindow modListsWindow = new();
+
+
+    //Used to update the extra content menu after a change
+    private HashSet<ContentPackage> enabledDlcs = [];
+    private HashSet<ContentPackage> GetEnabledDlcs() => [.. enabledList.Content.Children.Select(row => row.UserData).OfType<ContentPackage>().Where(package => package.SteamDlcAppId.IsSome())];
+
 
     private int appliedSubscriptionVersion = -1;
+
+    // Warning about the whole list, right of the core package dropdown
+    private GUIButton? listWarning;
+    private GUITextBlock? listWarningSymbol;
+    private GUITextBlock? listWarningLabel;
+    /// <summary>What clicking the warning does, or null if it's only information</summary>
+    private Action? listWarningAction;
+    private int appliedDisabledModsVersion = -1;
+    /// <summary>The game's refresh button, where the warning has to end</summary>
+    private GUIButton? listWarningEnd;
 
     private static readonly GameModPackages Packages = new();
 
@@ -148,11 +166,21 @@ internal sealed class ModListDecorator
             if (state.Overlay is { } overlay) { row.RemoveChild(overlay); }
         }
         controller.Parent?.RemoveChild(controller);
+        listWarning?.Parent?.RemoveChild(listWarning);
+        listWarning = null;
+        listWarningSymbol = null;
+        listWarningLabel = null;
+        listWarningEnd = null;
+        listWarningAction = null;
 
-        // Detach the disabled mod list sorter
+        // Detach other UI patches
         disabledListSorter.Detach();
+        modListVisibility.Detach();
+        modListsWindow.Detach();
 
-        if (menuReference.TryGetTarget(out var menu)) { menu.UpdateModListItemVisibility(); }
+        if (menuReference.TryGetTarget(out var menu)) {
+            menu.UpdateModListItemVisibility();
+        }
 
         focus = null;
         focusSolver = null;
@@ -197,14 +225,28 @@ internal sealed class ModListDecorator
             if (gamePackage.SteamDlcAppId.IsSome())
             {
                 state.IsDlc = true;
-                row.CanBeFocused = false;
             }
         }
 
+        AttachListWarning(menu);
         disabledListSorter.Attach(menu);
+        modListVisibility.Attach(menu);
+        modListsWindow.Attach(menu);
+        
+        // Loads a list whose missing mods were just downloaded
+        modListsWindow.OnListsPopulated(menu);
 
         // refresh badges and tooltips on the next update
         appliedKey = "";
+
+        //Check if any dlcs were enabled/disabled and update barotraumas native extra content tab
+        HashSet<ContentPackage> currentDlcs = GetEnabledDlcs();
+        if (!currentDlcs.SetEquals(enabledDlcs))
+        {
+            enabledDlcs = currentDlcs;
+            SettingsMenu.Instance?.RefreshDlcTab();
+            menu.UpdateModListItemVisibility();
+        }
     }
 
     // PER-FRAME UPDATE //
@@ -237,12 +279,6 @@ internal sealed class ModListDecorator
             analysisService.Retain(resultKey => resultKey.StartsWith(orderKey, StringComparison.Ordinal));
         }
 
-        foreach (var dlcRow in GetAllRows())
-        {
-            if (GetRowState(dlcRow) is { IsDlc: true } dlcState) { dlcRow.Visible = IsEnabledRow(dlcRow) && MenuAccess.MatchesModFilter(menu, dlcState.GamePackage); }
-        }
-
-
         disabledListSorter.Update(menu);
 
         bool autoOrder = GameSettings.CurrentConfig.AutoOrderModList;
@@ -251,10 +287,11 @@ internal sealed class ModListDecorator
         if (latest is not null) { solver = latest; }
 
         // 2. Refresh badges and tooltips whenever a new result arrives or the order changes
-        if (appliedVersion != analysisService.Version || appliedKey != orderKey || !ReferenceEquals(appliedSolver, solver) || appliedSolverIsCurrent != solverIsCurrent || appliedSubscriptionVersion != SubscriptionInfo.subscriptionInfoVersion)
+        if (appliedVersion != analysisService.Version || appliedKey != orderKey || !ReferenceEquals(appliedSolver, solver) || appliedSolverIsCurrent != solverIsCurrent || appliedSubscriptionVersion != SubscriptionInfo.subscriptionInfoVersion || appliedDisabledModsVersion != DisabledModsCheck.Version)
         {
             RefreshRows();
             appliedSubscriptionVersion = SubscriptionInfo.subscriptionInfoVersion;
+            appliedDisabledModsVersion = DisabledModsCheck.Version;
             appliedVersion = analysisService.Version;
             appliedKey = orderKey;
             appliedSolver = solver;
@@ -305,6 +342,8 @@ internal sealed class ModListDecorator
 
     private void RefreshRows()
     {
+        UpdateListInfoLabel();
+
         foreach (var row in GetAllRows())
         {
             if (GetRowState(row) is not { } state) { continue; }
@@ -337,8 +376,8 @@ internal sealed class ModListDecorator
 
             if (state.Badge is { } symbol)
             {
-                string? heading = state.IsDlc ? "DLCs can only be enabled or disabled using the Extra Content tab. Drag other mods above or below them to change their load order.\n" : null;
-                symbol.ToolTip = report is null ? Compose("",(heading is null ? "" : heading + "\n") + "Enhanced Mod List: analysing load order...") : BuildTooltip(state, report, heading, includeBaseTooltip: false);
+                string? heading = state.IsDlc ? "DLCs can also be enabled/disabled using the Extra Content tab on the main menu.\n" : null;
+                symbol.ToolTip = report is null ? BuildPendingTooltip(heading) : BuildTooltip(state, report, heading, includeBaseTooltip: false);
             }
         }
     }
@@ -346,6 +385,7 @@ internal sealed class ModListDecorator
     private static (string, Color) GetBadge(ModReport report)
     {
         if (report.IsRefused) { return ("X", GUIStyle.Red); }
+        if (report.OrderCycle.Count > 0) { return ("order", GUIStyle.Orange); }
         if (report.UnexpectedlyLoaded is not null) { return ("!?", GUIStyle.Orange); }
 
         bool broken = report.Blocks.Count > 0 || report.RemovedBy.Count > 0;
@@ -362,6 +402,104 @@ internal sealed class ModListDecorator
         if (loses) { return ("-", GUIStyle.Red); }
 
         return ("ok", Color.White);
+    }
+
+    // LIST WARNING //
+
+    /// <summary>
+    /// A warning symbol and label right of the core package dropdown, on the empty left end of the row with the refresh and update buttons.
+    /// It ignores the area's layout, so the game's buttons don't move. It's a button without a style, so a warning can do something when clicked
+    /// </summary>
+    private void AttachListWarning(MutableWorkshopMenu menu)
+    {
+        if (listWarning is not null || MenuAccess.GetAreaRightOfCoreDropdown(menu) is not { } area) { return; }
+
+        listWarningEnd = MenuAccess.GetRefreshButton(area);
+        // Same height as the game's button row, so it lines up with the dropdown. The width is fitted when it's shown
+        listWarning = new GUIButton(new RectTransform(new Vector2(0.6f, 0.5f), area.RectTransform, Anchor.CenterLeft), style: null)
+        {
+            IgnoreLayoutGroups = true,
+            Visible = false,
+            OnClicked = (GUIButton button, object userData) =>
+            {
+                PluginGuard.Run("acting on the mod list warning", () => listWarningAction?.Invoke());
+                return true;
+            }
+        };
+        GUILayoutGroup content = new(new RectTransform(Vector2.One, listWarning.RectTransform), isHorizontal: true, childAnchor: Anchor.CenterLeft)
+        {
+            AbsoluteSpacing = GUI.IntScale(6),
+            CanBeFocused = false
+        };
+        // Not focusable, so hovering and clicking reach the button
+        listWarningSymbol = new GUITextBlock(new RectTransform(Vector2.One, content.RectTransform, scaleBasis: ScaleBasis.BothHeight), "!", textColor: GUIStyle.Orange, font: GUIStyle.SubHeadingFont, textAlignment: Alignment.Center)
+        {
+            CanBeFocused = false
+        };
+        listWarningLabel = new GUITextBlock(new RectTransform(new Vector2(0.9f, 1.0f), content.RectTransform), "", textColor: GUIStyle.Orange, font: GUIStyle.Font, textAlignment: Alignment.CenterLeft)
+        {
+            CanBeFocused = false
+        };
+    }
+
+    /// <summary>Shows the most important problem/info relating to the list or hides when not applicable</summary>
+    private void UpdateListInfoLabel()
+    {
+        if (listWarning is null || listWarningSymbol is null || listWarningLabel is null) { return; }
+
+        IReadOnlyList<IReadOnlyList<ModPackage>> cycles = solverIsCurrent && solver is not null ? solver.OrderCycles : [];
+
+        string? label = null;
+        RichString? tooltip = null;
+        Action? action = null;
+        Color color = GUIStyle.Orange;
+        bool showSymbol = true;
+
+        if (DisabledModsCheck.Disabled is { Count: > 0 } disabled)
+        {
+            label = disabled.Count == 1 ? "1 mod was disabled" : $"{disabled.Count} mods were disabled";
+            tooltip = DescribeDisabledMods(disabled);
+            action = () =>
+            {
+                if (menuReference.TryGetTarget(out var menu)) { modListsWindow.RestorePreviousList(menu); }
+            };
+        }
+        else if (cycles.Count > 0)
+        {
+            label = "Auto order conflict";
+            tooltip = DescribeOrderLoops(cycles);
+        }   else if (menuReference.TryGetTarget(out var menu) && SavedListStore.FindMatching(ModListSnapshot.FromMenu(menu)) is { } match)
+        {
+            label = $"Matches mod list: \"{RichText.TruncateText(match.List.Name)}\"";
+            tooltip = Compose(match.List.Name, "Your current mods, their order and the core package match this saved list.");
+            color = GUIStyle.Green;
+            showSymbol = false;
+        }
+
+        listWarning.Visible = label is not null;
+        listWarningAction = action;
+        if (label is null || tooltip is null) { return; }
+
+        if (listWarningEnd is not null && listWarning.Parent is { Rect.Width: > 0 } area)
+        {
+            float width = (listWarningEnd.Rect.X - GUI.IntScale(8) - area.Rect.X) / (float)area.Rect.Width;
+            listWarning.RectTransform.RelativeSize = new Vector2(Math.Clamp(width, 0.1f, 1.0f), 0.5f);
+        }
+
+        listWarningLabel.Text = label;
+        listWarning.ToolTip = tooltip;
+        listWarningLabel.TextColor = color;
+        listWarningSymbol.TextColor = color;
+        listWarningSymbol.Visible = showSymbol;
+    }
+
+    private static RichString DescribeDisabledMods(IReadOnlyList<DisabledModsCheck.DisabledMod> disabled)
+        => Compose("", $"The following mods have been disabled since the last time they were applied:\n{DisabledModsCheck.ListMods(disabled)}\n\nClick to revert to your previous mod list. Mods will not be applied again automatically.");
+
+    private static RichString DescribeOrderLoops(IReadOnlyList<IReadOnlyList<ModPackage>> cycles)
+    {
+        string loops = string.Join("\n", cycles.Select(cycle => "- " + ReportFormatter.Names(cycle)));
+        return Compose("", $"The order rules of the following mod pairs are incompatible and will disable auto ordering:\n{loops}\n\nDisable one mod in each or turn off auto ordering.");
     }
 
     private static RowState? FindHoveredRow()
@@ -406,7 +544,7 @@ internal sealed class ModListDecorator
     private static RichString BuildTooltip(RowState state, ModReport report, string? heading, bool includeBaseTooltip = true)
     {
         var builder = new StringBuilder();
-        if (heading is not null) { builder.Append(Colorize(heading, "#FFFFFF")).Append('\n'); }
+        if (heading is not null) { builder.Append(RichText.Colorize(heading, TextColors.White)).Append('\n'); }
 
         var lines = ReportFormatter.SummarizeReport(report);
 
@@ -414,7 +552,7 @@ internal sealed class ModListDecorator
 
         foreach (var line in lines)
         {
-            builder.Append(Colorize(line.Text, GetToneColor(line.Tone))).Append('\n');
+            builder.Append(RichText.Colorize(line.Text, TextColors.ForTone(line.Tone))).Append('\n');
         }
 
         return Compose(includeBaseTooltip ? state.BaseTooltip : "", builder.ToString().TrimEnd(), alreadyRich: true);
@@ -426,44 +564,31 @@ internal sealed class ModListDecorator
 
         if (symbol is not null)
         {
-            builder.Append(Colorize($"Hover over the '{symbol}' symbol to view the mods interactions",  GetToneColor(Tone.Muted))).Append('\n').Append('\n');
+            builder.Append(RichText.Colorize($"Hover over the '{symbol}' symbol to view the mods interactions",  TextColors.ForTone(Tone.Muted))).Append('\n').Append('\n');
         }
     
         foreach (var line in WorkshopInfo.GetLines(state.GamePackage, state.Package.DefinesGameVersion))
         {
-            builder.Append(Colorize(line.Text, GetToneColor(line.Tone))).Append('\n');
+            builder.Append(RichText.Colorize(line.Text, TextColors.ForTone(line.Tone))).Append('\n');
         }
     
-        if (WorkshopInfo.GetDescription(state.GamePackage) is { } description) { builder.Append('\n').Append(Escape(description)); }
+        if (WorkshopInfo.GetDescription(state.GamePackage) is { } description) { builder.Append('\n').Append(RichText.Escape(description)); }
     
         if (subscribedDate is not null) {
             builder.Append('\n').Append('\n');
-            builder.Append(Colorize($"Subscribed since: {subscribedDate.Value.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}", GetToneColor(Tone.Muted)));
+            builder.Append(RichText.Colorize($"Subscribed since: {TimeText.Date(subscribedDate.Value)}", TextColors.ForTone(Tone.Muted)));
         }
 
         return Compose(state.BaseTooltip, builder.ToString().TrimEnd(), alreadyRich: true);
     }
 
+    /// <summary>The symbol's tooltip while the load order is still being analysed, under the DLC note if there is one</summary>
+    private static RichString BuildPendingTooltip(string? heading) => Compose("", (heading is null ? "" : heading + "\n") + "Enhanced Mod List: analysing load order...");
+
     private static RichString Compose(string baseTooltip, string text, bool alreadyRich = false)
     {
-        string body = alreadyRich ? text : Escape(text);
+        string body = alreadyRich ? text : RichText.Escape(text);
         return RichString.Rich(string.IsNullOrWhiteSpace(baseTooltip) ? body : baseTooltip + "\n\n" + body);
     }
 
-    private static string Colorize(string text, string hex) => $"‖color:{hex}‖{Escape(text)}‖color:end‖";
-
-    /// <summary>Makes sure mod names don't include their own rich text tags</summary>
-    private static string Escape(string text) => text.Replace("‖", "|");
-
-    // Hex values of GUIStyle.Green / Red / Orange / Blue / TextColorDim / TextColorNormal
-    private static string GetToneColor(Tone tone) => tone switch
-    {
-        Tone.Good => "#9AD5A3",
-        Tone.Bad => "#F56969",
-        Tone.Warning => "#F3A232",
-        Tone.Info => "#7ED3E0",
-        Tone.Muted => "#999999",
-        Tone.Heading => "#FFFFFF",
-        _ => "#E4D9A7"
-    };
 }
